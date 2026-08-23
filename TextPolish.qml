@@ -15,11 +15,18 @@ Item {
   property bool opened: false
   property bool busy: false
   property bool processExited: false
-  property bool stdoutFinished: false
-  property bool stderrFinished: false
   property int processExitCode: -1
   property string processOutput: ""
   property string processError: ""
+  property bool processOutputOverflow: false
+  property bool processErrorOverflow: false
+  property string pendingRunText: ""
+  property string pendingCopyText: ""
+  property string copyError: ""
+  property string clipboardOutput: ""
+  property string clipboardError: ""
+  property bool clipboardOutputOverflow: false
+  property bool clipboardErrorOverflow: false
   property string mode: "fix"
   property string statusText: "Ready"
   property bool statusError: false
@@ -29,13 +36,14 @@ Item {
   property string agentOutput: ""
   property string agentError: ""
   property bool agentExited: false
-  property bool agentStdoutFinished: false
-  property bool agentStderrFinished: false
   property int agentExitCode: -1
 
   readonly property string pluginDir: Quickshell.env("HOME") + "/.config/omarchy/plugins/vandaimer.text-polish"
   readonly property string helperPath: root.pluginDir + "/text-polish"
   readonly property bool hasResult: resultEdit.text.trim() !== ""
+  readonly property int maxInputBytes: 16384
+  readonly property int maxOutputChars: 65537
+  readonly property int maxErrorChars: 16385
 
   property color background: Color.menu.background
   property color foreground: Color.menu.text
@@ -62,10 +70,14 @@ Item {
       resultEdit.text = ""
       root.loadDefaultAgent()
       if (payload.text) {
-        inputEdit.text = String(payload.text)
+        root.setInputText(String(payload.text), "Input")
         Qt.callLater(function() { inputEdit.forceActiveFocus() })
       } else {
         root.statusText = "Reading clipboard…"
+        root.clipboardOutput = ""
+        root.clipboardError = ""
+        root.clipboardOutputOverflow = false
+        root.clipboardErrorOverflow = false
         if (!clipboardProc.running) clipboardProc.running = true
       }
     }
@@ -94,13 +106,50 @@ Item {
     return "Fix"
   }
 
+  function utf8Prefix(value, byteLimit) {
+    var text = String(value || "")
+    var bytes = 0
+    var index = 0
+    while (index < text.length) {
+      var codePoint = text.codePointAt(index)
+      var units = codePoint > 0xffff ? 2 : 1
+      var width = codePoint <= 0x7f ? 1 : (codePoint <= 0x7ff ? 2 : (codePoint <= 0xffff ? 3 : 4))
+      if (bytes + width > byteLimit) break
+      bytes += width
+      index += units
+    }
+    return { text: text.slice(0, index), truncated: index < text.length }
+  }
+
+  function setInputText(value, sourceLabel) {
+    var limited = root.utf8Prefix(value, root.maxInputBytes)
+    inputEdit.text = limited.text
+    if (limited.truncated) {
+      root.statusError = true
+      root.statusText = sourceLabel + " exceeds the 16 KiB limit"
+    }
+  }
+
+  function appendLimited(current, chunk, limit) {
+    var addition = String(chunk || "") + "\n"
+    if (current.length >= limit) return { text: current, overflow: true }
+    var remaining = limit - current.length
+    return {
+      text: current + addition.slice(0, remaining),
+      overflow: addition.length > remaining
+    }
+  }
+
+  function withoutFramingNewline(value) {
+    var text = String(value || "")
+    return text.endsWith("\n") ? text.slice(0, -1) : text
+  }
+
   function loadDefaultAgent() {
     root.agentReady = false
     root.defaultAgent = ""
     root.defaultAgentName = "Default agent"
     root.agentExited = false
-    root.agentStdoutFinished = false
-    root.agentStderrFinished = false
     root.agentExitCode = -1
     root.agentOutput = ""
     root.agentError = ""
@@ -108,12 +157,16 @@ Item {
   }
 
   function maybeFinishAgent() {
-    if (!root.agentExited || !root.agentStdoutFinished || !root.agentStderrFinished) return
+    if (!root.agentExited) return
 
-    if (root.agentExitCode === 0 && root.agentOutput.trim() !== "") {
-      var fields = root.agentOutput.trim().split("\t")
+    var output = root.withoutFramingNewline(root.agentOutput)
+    var error = root.withoutFramingNewline(root.agentError)
+    if (root.agentExitCode === 0 && output.trim() !== "") {
+      var fields = output.trim().split("\t")
       root.defaultAgent = fields[0]
       root.defaultAgentName = fields.length > 1 ? fields[1] : fields[0]
+      root.agentOutput = ""
+      root.agentError = ""
       root.agentReady = true
       root.statusError = false
       root.statusText = "Ready"
@@ -121,8 +174,10 @@ Item {
     }
 
     root.agentReady = false
+    root.agentOutput = ""
+    root.agentError = ""
     root.statusError = true
-    root.statusText = root.agentError.trim() || "Set a default Omarchy agent"
+    root.statusText = error.trim() || "Set a default Omarchy agent"
   }
 
   function runFix() {
@@ -132,23 +187,36 @@ Item {
     root.statusError = false
     root.statusText = root.modeLabel() + " with " + root.defaultAgentName + "…"
     root.processExited = false
-    root.stdoutFinished = false
-    root.stderrFinished = false
     root.processExitCode = -1
     root.processOutput = ""
     root.processError = ""
+    root.processOutputOverflow = false
+    root.processErrorOverflow = false
     resultEdit.text = ""
 
-    fixProc.command = [root.helperPath, "--run", root.mode, inputEdit.text]
+    root.pendingRunText = inputEdit.text
+    fixProc.command = [root.helperPath, "--run", root.mode]
     fixProc.running = true
   }
 
   function maybeFinishRun() {
-    if (!root.processExited || !root.stdoutFinished || !root.stderrFinished) return
+    if (!root.processExited) return
 
     root.busy = false
-    if (root.processExitCode === 0 && root.processOutput.trim() !== "") {
-      resultEdit.text = root.processOutput
+    var output = root.withoutFramingNewline(root.processOutput)
+    var error = root.withoutFramingNewline(root.processError)
+    if (root.processOutputOverflow || root.processErrorOverflow) {
+      root.processOutput = ""
+      root.processError = ""
+      root.statusError = true
+      root.statusText = "Agent output exceeded the safety limit"
+      Qt.callLater(function() { inputEdit.forceActiveFocus() })
+      return
+    }
+    if (root.processExitCode === 0 && output.trim() !== "") {
+      resultEdit.text = output
+      root.processOutput = ""
+      root.processError = ""
       resultEdit.cursorPosition = 0
       root.statusError = false
       root.statusText = "Copied to clipboard"
@@ -157,34 +225,32 @@ Item {
     }
 
     root.statusError = true
-    root.statusText = root.processError.trim() || "Could not process the text"
+    root.statusText = error.trim() || "Could not process the text"
+    root.processOutput = ""
+    root.processError = ""
     Qt.callLater(function() { inputEdit.forceActiveFocus() })
   }
 
   function copyResult() {
-    if (!root.hasResult) return
-    Quickshell.execDetached(["wl-copy", resultEdit.text])
-    root.statusError = false
-    root.statusText = "Copied to clipboard"
+    if (!root.hasResult || copyProc.running) return
+    root.pendingCopyText = resultEdit.text
+    root.copyError = ""
+    copyProc.running = true
   }
 
   Process {
     id: agentProc
     command: [root.helperPath, "--agent"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.agentOutput = String(text || "")
-        root.agentStdoutFinished = true
-        root.maybeFinishAgent()
+    stdout: SplitParser {
+      onRead: function(line) {
+        var appended = root.appendLimited(root.agentOutput, line, 1025)
+        root.agentOutput = appended.text
       }
     }
-    stderr: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.agentError = String(text || "")
-        root.agentStderrFinished = true
-        root.maybeFinishAgent()
+    stderr: SplitParser {
+      onRead: function(line) {
+        var appended = root.appendLimited(root.agentError, line, 1025)
+        root.agentError = appended.text
       }
     }
     onExited: function(exitCode) {
@@ -196,20 +262,36 @@ Item {
 
   Process {
     id: clipboardProc
-    command: ["wl-paste", "--no-newline", "--type", "text"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        if (!root.busy) inputEdit.text = String(text || "")
+    command: [root.helperPath, "--clipboard"]
+    stdout: SplitParser {
+      onRead: function(line) {
+        var appended = root.appendLimited(root.clipboardOutput, line, root.maxInputBytes + 1)
+        root.clipboardOutput = appended.text
+        root.clipboardOutputOverflow = root.clipboardOutputOverflow || appended.overflow
       }
     }
-    stderr: StdioCollector { waitForEnd: true }
-    onExited: function(exitCode) {
-      if (!root.busy && exitCode !== 0) {
-        root.statusText = "Clipboard is empty"
-        root.statusError = false
+    stderr: SplitParser {
+      onRead: function(line) {
+        var appended = root.appendLimited(root.clipboardError, line, root.maxErrorChars)
+        root.clipboardError = appended.text
+        root.clipboardErrorOverflow = root.clipboardErrorOverflow || appended.overflow
       }
+    }
+    onExited: function(exitCode) {
       Qt.callLater(function() {
+        if (!root.busy) {
+          var clipboardText = root.withoutFramingNewline(root.clipboardOutput)
+          var clipboardError = root.withoutFramingNewline(root.clipboardError)
+          if (exitCode === 0 && !root.clipboardOutputOverflow) {
+            root.setInputText(clipboardText, "Clipboard")
+            if (!root.statusError) root.statusText = "Ready"
+          } else {
+            root.statusText = root.clipboardErrorOverflow ? "Clipboard error exceeded the safety limit" : (clipboardError.trim() || "Clipboard is empty")
+            root.statusError = exitCode !== 0
+          }
+        }
+        root.clipboardOutput = ""
+        root.clipboardError = ""
         inputEdit.cursorPosition = inputEdit.length
         inputEdit.forceActiveFocus()
       })
@@ -219,26 +301,52 @@ Item {
   Process {
     id: fixProc
     command: []
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.processOutput = String(text || "")
-        root.stdoutFinished = true
-        root.maybeFinishRun()
+    stdinEnabled: true
+    stdout: SplitParser {
+      onRead: function(line) {
+        var appended = root.appendLimited(root.processOutput, line, root.maxOutputChars)
+        root.processOutput = appended.text
+        root.processOutputOverflow = root.processOutputOverflow || appended.overflow
+        if (appended.overflow && fixProc.running) fixProc.signal(9)
       }
     }
-    stderr: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.processError = String(text || "")
-        root.stderrFinished = true
-        root.maybeFinishRun()
+    stderr: SplitParser {
+      onRead: function(line) {
+        var appended = root.appendLimited(root.processError, line, root.maxErrorChars)
+        root.processError = appended.text
+        root.processErrorOverflow = root.processErrorOverflow || appended.overflow
+        if (appended.overflow && fixProc.running) fixProc.signal(9)
       }
+    }
+    onStarted: {
+      write(root.pendingRunText + "\u0000")
+      root.pendingRunText = ""
     }
     onExited: function(exitCode) {
       root.processExitCode = exitCode
       root.processExited = true
       Qt.callLater(root.maybeFinishRun)
+    }
+  }
+
+  Process {
+    id: copyProc
+    command: [root.helperPath, "--copy"]
+    stdinEnabled: true
+    stderr: SplitParser {
+      onRead: function(line) {
+        var appended = root.appendLimited(root.copyError, line, root.maxErrorChars)
+        root.copyError = appended.text
+      }
+    }
+    onStarted: {
+      write(root.pendingCopyText + "\u0000")
+      root.pendingCopyText = ""
+    }
+    onExited: function(exitCode) {
+      root.statusError = exitCode !== 0
+      root.statusText = exitCode === 0 ? "Copied to clipboard" : (root.withoutFramingNewline(root.copyError).trim() || "Could not copy the text")
+      root.copyError = ""
     }
   }
 
@@ -434,6 +542,19 @@ Item {
               selectByMouse: true
               background: null
               padding: 0
+
+              property bool applyingLimit: false
+              onTextChanged: {
+                if (applyingLimit) return
+                var limited = root.utf8Prefix(text, root.maxInputBytes)
+                if (!limited.truncated) return
+                applyingLimit = true
+                text = limited.text
+                cursorPosition = length
+                applyingLimit = false
+                root.statusError = true
+                root.statusText = "Input exceeds the 16 KiB limit"
+              }
 
               Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Escape) {

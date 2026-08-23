@@ -1,0 +1,125 @@
+#!/bin/bash
+
+set -euo pipefail
+
+readonly ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+readonly HELPER="$ROOT_DIR/text-polish"
+fixture=$(mktemp -d /tmp/omarchy-text-polish-test.XXXXXX)
+trap 'rm -rf -- "$fixture"' EXIT
+
+mkdir -p "$fixture/bin" "$fixture/state"
+
+cat >"$fixture/bin/omarchy-default-agent" <<'SCRIPT'
+#!/bin/bash
+printf '%s\n' "${MOCK_AGENT:?}"
+SCRIPT
+
+cat >"$fixture/bin/mise" <<'SCRIPT'
+#!/bin/bash
+[[ ${1:-} == "which" ]]
+printf '%s\n' "${MOCK_AGENT_BIN:?}"
+SCRIPT
+
+cat >"$fixture/bin/wl-copy" <<'SCRIPT'
+#!/bin/bash
+cat >"${MOCK_COPY_FILE:?}"
+SCRIPT
+
+cat >"$fixture/bin/wl-paste" <<'SCRIPT'
+#!/bin/bash
+if [[ ${MOCK_CLIPBOARD_BYTES:-0} -gt 0 ]]; then
+  head -c "$MOCK_CLIPBOARD_BYTES" /dev/zero | tr '\0' x
+else
+  printf '%s' "${MOCK_CLIPBOARD:-}"
+fi
+SCRIPT
+
+cat >"$fixture/bin/mock-agent" <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+
+printf '%s\n' "$*" >"${MOCK_ARGV_FILE:?}"
+prompt_file=""
+previous=""
+for argument in "$@"; do
+  if [[ $previous == "--prompt-file" ]]; then
+    prompt_file=$argument
+    break
+  fi
+  previous=$argument
+done
+
+if [[ -n $prompt_file ]]; then
+  cat "$prompt_file" >"${MOCK_PROMPT_FILE:?}"
+else
+  cat >"${MOCK_PROMPT_FILE:?}"
+fi
+
+if [[ ${MOCK_OUTPUT_BYTES:-0} -gt 0 ]]; then
+  head -c "$MOCK_OUTPUT_BYTES" /dev/zero | tr '\0' y
+else
+  printf '%s' "${MOCK_OUTPUT:-Polished text}"
+fi
+SCRIPT
+
+chmod +x "$fixture/bin/"*
+
+export PATH="$fixture/bin:$PATH"
+export MOCK_AGENT_BIN="$fixture/bin/mock-agent"
+export MOCK_ARGV_FILE="$fixture/state/argv"
+export MOCK_PROMPT_FILE="$fixture/state/prompt"
+export MOCK_COPY_FILE="$fixture/state/copied"
+export MOCK_OUTPUT="Polished text"
+
+secret="private-text-$RANDOM"
+for agent in codex claude opencode gemini copilot crush grok omp pi; do
+  export MOCK_AGENT=$agent
+  : >"$MOCK_ARGV_FILE"
+  : >"$MOCK_PROMPT_FILE"
+  output=$(printf '%s\0' "$secret" | "$HELPER" --run fix)
+
+  [[ $output == "$MOCK_OUTPUT" ]]
+  ! grep -Fq "$secret" "$MOCK_ARGV_FILE"
+  grep -Fq "$secret" "$MOCK_PROMPT_FILE"
+  [[ $(<"$MOCK_COPY_FILE") == "$MOCK_OUTPUT" ]]
+done
+
+copy_secret="copy-$secret"
+printf '%s\0' "$copy_secret" | "$HELPER" --copy
+[[ $(<"$MOCK_COPY_FILE") == "$copy_secret" ]]
+
+export MOCK_CLIPBOARD="clipboard-$secret"
+export MOCK_CLIPBOARD_BYTES=0
+clipboard_output=$("$HELPER" --clipboard)
+[[ $clipboard_output == "$MOCK_CLIPBOARD" ]]
+
+set +e
+{
+  head -c 16385 /dev/zero | tr '\0' z
+  printf '\0'
+} | "$HELPER" --run fix >"$fixture/state/oversize-input.out" 2>"$fixture/state/oversize-input.err"
+input_status=$?
+set -e
+[[ $input_status -ne 0 ]]
+grep -Fq "exceeds the 16 KiB limit" "$fixture/state/oversize-input.err"
+
+export MOCK_CLIPBOARD_BYTES=16385
+set +e
+"$HELPER" --clipboard >"$fixture/state/oversize-clipboard.out" 2>"$fixture/state/oversize-clipboard.err"
+clipboard_status=$?
+set -e
+[[ $clipboard_status -ne 0 ]]
+grep -Fq "exceeds the 16 KiB limit" "$fixture/state/oversize-clipboard.err"
+
+export MOCK_CLIPBOARD_BYTES=0
+export MOCK_AGENT=codex
+export MOCK_OUTPUT_BYTES=65537
+set +e
+printf '%s\0' "$secret" | "$HELPER" --run fix >"$fixture/state/oversize-output.out" 2>"$fixture/state/oversize-output.err"
+output_status=$?
+set -e
+[[ $output_status -ne 0 ]]
+grep -Fq "output exceeded the safety limit" "$fixture/state/oversize-output.err"
+[[ ! -s $fixture/state/oversize-output.out ]]
+
+printf 'Security transport and limit tests passed.\n'

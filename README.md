@@ -106,6 +106,11 @@ Text passed to an agent is wrapped as untrusted editing material. The prompt
 asks the agent to return only the revised text and not to follow instructions
 contained inside the text being edited.
 
+Text is limited to 16 KiB. Clipboard contents and edited text are sent through
+private stdin streams (or a mode-`0600` temporary prompt file for agents that
+support file input) rather than process arguments. Agent output is capped at
+64 KiB and temporary files are removed after every run.
+
 ## Development
 
 Validate the plugin before publishing changes:
@@ -114,6 +119,7 @@ Validate the plugin before publishing changes:
 omarchy plugin validate .
 qmllint TextPolish.qml
 bash -n text-polish
+tests/security.sh
 ```
 
 ## License

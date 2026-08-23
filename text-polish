@@ -13,6 +13,9 @@ readonly BINDING_BLOCK_BEGIN="-- BEGIN vandaimer.text-polish"
 readonly BINDING_BLOCK_END="-- END vandaimer.text-polish"
 readonly DEFAULT_BINDING="SUPER + CTRL + G"
 readonly HYPRCTL_BIN="${TEXT_POLISH_HYPRCTL:-hyprctl}"
+readonly MAX_INPUT_BYTES=16384
+readonly MAX_OUTPUT_BYTES=65536
+readonly MAX_ERROR_BYTES=16384
 
 usage() {
   cat <<'USAGE'
@@ -27,7 +30,11 @@ Usage:
 
 Internal commands:
   text-polish --agent
-  text-polish --run <mode> <text>
+  text-polish --clipboard
+  text-polish --copy
+  text-polish --run <mode>
+
+The --copy and --run commands read NUL-terminated text from stdin.
 USAGE
 }
 
@@ -364,6 +371,71 @@ agent_binary() {
   printf '%s' "$binary"
 }
 
+read_framed_text() {
+  local destination=$1 max_bytes=$2 label=$3
+  local LC_ALL=C framed_value=""
+
+  if ! IFS= read -r -d '' -n "$((max_bytes + 1))" framed_value; then
+    echo "Could not read $label from the private input stream." >&2
+    return 2
+  fi
+
+  if ((${#framed_value} > max_bytes)); then
+    echo "$label exceeds the $((max_bytes / 1024)) KiB limit." >&2
+    return 2
+  fi
+
+  printf -v "$destination" '%s' "$framed_value"
+}
+
+read_clipboard() (
+  local clipboard_file
+  local -a pipeline_status
+
+  clipboard_file=$(mktemp /tmp/omarchy-text-polish-clipboard.XXXXXX)
+  trap 'rm -f "$clipboard_file"' EXIT
+
+  set +e
+  set +o pipefail
+  wl-paste --no-newline --type text | head -c "$((MAX_INPUT_BYTES + 1))" >"$clipboard_file"
+  pipeline_status=("${PIPESTATUS[@]}")
+  set -o pipefail
+  set -e
+
+  if ((${pipeline_status[1]} != 0)); then
+    echo "Could not read the clipboard." >&2
+    return 6
+  fi
+
+  if [[ ${pipeline_status[0]} -ne 0 && ${pipeline_status[0]} -ne 141 ]]; then
+    echo "Clipboard is empty or does not contain text." >&2
+    return 6
+  fi
+
+  if (($(wc -c <"$clipboard_file") > MAX_INPUT_BYTES)); then
+    echo "Clipboard exceeds the $((MAX_INPUT_BYTES / 1024)) KiB limit." >&2
+    return 6
+  fi
+
+  cat "$clipboard_file"
+  printf '\n'
+)
+
+capture_limited_stream() {
+  local fifo=$1 output_file=$2 overflow_file=$3 max_bytes=$4 byte_count
+
+  {
+    head -c "$((max_bytes + 1))" >"$output_file"
+    cat >/dev/null
+  } <"$fifo"
+
+  byte_count=$(wc -c <"$output_file")
+  if ((byte_count > max_bytes)); then
+    : >"$overflow_file"
+    truncate -s "$max_bytes" "$output_file"
+  fi
+}
+
 case "${1:-}" in
   open)
     exec omarchy-shell shell toggle "$PLUGIN_ID"
@@ -395,13 +467,29 @@ if [[ ${1:-} == "--agent" ]]; then
   exit 0
 fi
 
+if [[ ${1:-} == "--clipboard" ]]; then
+  read_clipboard
+  exit
+fi
+
+if [[ ${1:-} == "--copy" ]]; then
+  copy_text=""
+  read_framed_text copy_text "$MAX_OUTPUT_BYTES" "Text"
+  if ! printf '%s' "$copy_text" | wl-copy; then
+    echo "Could not copy the text to the clipboard." >&2
+    exit 5
+  fi
+  exit 0
+fi
+
 if [[ ${1:-} != "--run" ]]; then
   usage >&2
   exit 2
 fi
 
 mode="${2:-fix}"
-text="${3:-}"
+text=""
+read_framed_text text "$MAX_INPUT_BYTES" "Input"
 
 if [[ -z ${text//[[:space:]]/} ]]; then
   echo "Type or paste some text before continuing." >&2
@@ -434,9 +522,17 @@ work_dir=$(mktemp -d /tmp/omarchy-text-polish.XXXXXX)
 prompt_file="$work_dir/prompt.txt"
 output_file="$work_dir/output.txt"
 error_file="$work_dir/error.txt"
+output_fifo="$work_dir/output.fifo"
+error_fifo="$work_dir/error.fifo"
+output_overflow="$work_dir/output.overflow"
+error_overflow="$work_dir/error.overflow"
+
+umask 077
+mkfifo "$output_fifo" "$error_fifo"
 
 cleanup() {
-  rm -f "$prompt_file" "$output_file" "$error_file"
+  rm -f "$prompt_file" "$output_file" "$error_file" \
+    "$output_fifo" "$error_fifo" "$output_overflow" "$error_overflow"
   rmdir "$work_dir" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -454,8 +550,12 @@ trap cleanup EXIT
   printf '%s\n' "</text>"
 } >"$prompt_file"
 
-prompt=$(<"$prompt_file")
 cd "$work_dir"
+
+capture_limited_stream "$output_fifo" "$output_file" "$output_overflow" "$MAX_OUTPUT_BYTES" &
+output_reader_pid=$!
+capture_limited_stream "$error_fifo" "$error_file" "$error_overflow" "$MAX_ERROR_BYTES" &
+error_reader_pid=$!
 
 case "$agent" in
   codex)
@@ -466,42 +566,49 @@ case "$agent" in
       --sandbox read-only \
       --skip-git-repo-check \
       --color never \
-      --output-last-message "$output_file" \
-      - <"$prompt_file" >/dev/null 2>"$error_file"; then
+      - <"$prompt_file" >"$output_fifo" 2>"$error_fifo"; then
       exit_code=0
     else
       exit_code=$?
     fi
     ;;
   claude)
-    "$agent_bin" --print --output-format text --permission-mode plan --tools "" -- "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" --print --output-format text --permission-mode plan --tools "" <"$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   opencode)
-    "$agent_bin" run "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" run <"$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   gemini)
-    "$agent_bin" --approval-mode plan --output-format text --prompt "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" --approval-mode plan --output-format text <"$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   copilot)
-    "$agent_bin" --no-color --no-ask-user --prompt "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" --no-color --no-ask-user <"$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   crush)
-    "$agent_bin" run "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" run --quiet <"$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   grok)
-    "$agent_bin" --sandbox read-only -p "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" --sandbox read-only --prompt-file "$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   omp)
-    "$agent_bin" --print --no-session --no-tools "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" --print --no-session --no-tools <"$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   pi)
-    "$agent_bin" --print --no-session --no-tools "$prompt" >"$output_file" 2>"$error_file" || exit_code=$?
+    "$agent_bin" --print --no-session --no-tools <"$prompt_file" >"$output_fifo" 2>"$error_fifo" || exit_code=$?
     ;;
   *)
-    echo "Unsupported default agent: $agent" >&2
-    exit 3
+    : >"$output_fifo"
+    printf 'Unsupported default agent: %s\n' "$agent" >"$error_fifo"
+    exit_code=3
     ;;
 esac
+
+wait "$output_reader_pid" "$error_reader_pid"
+
+if [[ -e $output_overflow || -e $error_overflow ]]; then
+  echo "$(agent_name "$agent") output exceeded the safety limit." >&2
+  exit 4
+fi
 
 exit_code=${exit_code:-0}
 if ((exit_code != 0)); then
@@ -529,4 +636,4 @@ if ! printf '%s' "$result" | wl-copy; then
   exit 5
 fi
 
-printf '%s' "$result"
+printf '%s\n' "$result"
