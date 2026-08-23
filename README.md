@@ -56,14 +56,40 @@ Remove only the menu block managed by Text Polish:
 ## Optional keybinding
 
 Omarchy does not currently provide a command or plugin-manifest field for
-persistently registering a keybinding. A user can add one explicitly to
-`~/.config/hypr/bindings.lua`:
+persistently registering a keybinding. Text Polish includes an explicit setup
+command that manages only its own marked block in `~/.config/hypr/bindings.lua`.
+It is never run automatically during installation.
 
-```lua
-o.bind("SUPER + CTRL + G", "Text Polish", "omarchy-shell shell toggle vandaimer.text-polish")
+Add the default `SUPER + CTRL + G` binding:
+
+```bash
+~/.config/omarchy/plugins/vandaimer.text-polish/text-polish binding add
 ```
 
-Check existing bindings before choosing a key combination:
+Choose a different key combination:
+
+```bash
+~/.config/omarchy/plugins/vandaimer.text-polish/text-polish binding add "SUPER + ALT + P"
+```
+
+Check or remove the managed binding:
+
+```bash
+~/.config/omarchy/plugins/vandaimer.text-polish/text-polish binding status
+~/.config/omarchy/plugins/vandaimer.text-polish/text-polish binding remove
+```
+
+The generated block looks like this:
+
+```lua
+-- BEGIN vandaimer.text-polish
+o.bind("SUPER + CTRL + G", "Text Polish", "omarchy-shell shell toggle vandaimer.text-polish")
+-- END vandaimer.text-polish
+```
+
+The command checks existing bindings, refuses a key combination that is already
+in use, reloads Hyprland, checks for configuration errors, and restores the
+previous file if validation fails. You can inspect all effective bindings with:
 
 ```bash
 omarchy menu keybindings --print

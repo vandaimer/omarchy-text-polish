@@ -8,6 +8,11 @@ readonly CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 readonly MENU_FILE="$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc"
 readonly MENU_BLOCK_BEGIN="  // BEGIN vandaimer.text-polish"
 readonly MENU_BLOCK_END="  // END vandaimer.text-polish"
+readonly BINDINGS_FILE="$CONFIG_HOME/hypr/bindings.lua"
+readonly BINDING_BLOCK_BEGIN="-- BEGIN vandaimer.text-polish"
+readonly BINDING_BLOCK_END="-- END vandaimer.text-polish"
+readonly DEFAULT_BINDING="SUPER + CTRL + G"
+readonly HYPRCTL_BIN="${TEXT_POLISH_HYPRCTL:-hyprctl}"
 
 usage() {
   cat <<'USAGE'
@@ -16,6 +21,9 @@ Usage:
   text-polish menu add
   text-polish menu remove
   text-polish menu status
+  text-polish binding add [keys]
+  text-polish binding remove
+  text-polish binding status
 
 Internal commands:
   text-polish --agent
@@ -131,6 +139,195 @@ menu_status() {
   return 1
 }
 
+normalize_binding() {
+  local value=${1^^}
+  value=${value//[[:space:]]/}
+  value=${value//+/}
+  printf '%s' "$value"
+}
+
+validate_binding() {
+  local keys=$1
+
+  if [[ -z ${keys//[[:space:]]/} ]]; then
+    echo "The key combination cannot be empty." >&2
+    return 1
+  fi
+
+  if [[ $keys == *$'\n'* || $keys == *$'\r'* || $keys == *'"'* || $keys == *'\\'* ]]; then
+    echo "The key combination contains unsupported characters." >&2
+    return 1
+  fi
+}
+
+binding_entry() {
+  local keys=$1
+  printf '%s\n' \
+    "$BINDING_BLOCK_BEGIN" \
+    "o.bind(\"$keys\", \"Text Polish\", \"omarchy-shell shell toggle $PLUGIN_ID\")" \
+    "$BINDING_BLOCK_END"
+}
+
+binding_key_from_block() {
+  [[ -f $BINDINGS_FILE ]] || return 1
+
+  sed -n "/^${BINDING_BLOCK_BEGIN}$/,/^${BINDING_BLOCK_END}$/p" "$BINDINGS_FILE" |
+    sed -n 's/^o\.bind("\([^"]*\)".*/\1/p' |
+    head -n 1
+}
+
+binding_conflict() {
+  local keys=$1 target line combo description
+  target=$(normalize_binding "$keys")
+
+  while IFS= read -r line; do
+    [[ $line == *"→"* ]] || continue
+    combo=${line%%→*}
+    if [[ $(normalize_binding "$combo") == "$target" ]]; then
+      description=${line#*→}
+      description=${description#"${description%%[![:space:]]*}"}
+      printf '%s' "$description"
+      return 0
+    fi
+  done < <(omarchy menu keybindings --print 2>/dev/null || true)
+
+  return 1
+}
+
+bindings_without_managed_block() {
+  local line inside_block=false found_begin=false found_end=false
+
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == "$BINDING_BLOCK_BEGIN" ]]; then
+      inside_block=true
+      found_begin=true
+      continue
+    fi
+    if [[ $line == "$BINDING_BLOCK_END" ]]; then
+      inside_block=false
+      found_end=true
+      continue
+    fi
+    if [[ $inside_block == false ]]; then
+      printf '%s\n' "$line"
+    fi
+  done <"$BINDINGS_FILE"
+
+  if [[ $found_begin != "$found_end" || $inside_block == true ]]; then
+    echo "The managed Text Polish binding block is incomplete; no changes were made." >&2
+    return 1
+  fi
+}
+
+check_hyprland_config() {
+  local config_errors
+
+  if ! config_errors=$("$HYPRCTL_BIN" configerrors 2>&1); then
+    echo "Could not inspect the current Hyprland configuration." >&2
+    return 1
+  fi
+
+  if [[ -n ${config_errors//[[:space:]]/} ]]; then
+    echo "Hyprland already reports configuration errors. Fix them before changing the binding:" >&2
+    printf '%s\n' "$config_errors" >&2
+    return 1
+  fi
+}
+
+apply_bindings_file() {
+  local candidate_file=$1 original_file config_errors
+  original_file=$(mktemp "$(dirname "$BINDINGS_FILE")/.bindings.lua.original.XXXXXX")
+  cp "$BINDINGS_FILE" "$original_file"
+  chmod --reference="$BINDINGS_FILE" "$candidate_file" "$original_file"
+  mv "$candidate_file" "$BINDINGS_FILE"
+
+  if ! "$HYPRCTL_BIN" reload >/dev/null 2>&1; then
+    mv "$original_file" "$BINDINGS_FILE"
+    "$HYPRCTL_BIN" reload >/dev/null 2>&1 || true
+    echo "Hyprland could not reload the new binding; the previous file was restored." >&2
+    return 1
+  fi
+
+  if ! config_errors=$("$HYPRCTL_BIN" configerrors 2>&1); then
+    mv "$original_file" "$BINDINGS_FILE"
+    "$HYPRCTL_BIN" reload >/dev/null 2>&1 || true
+    echo "Could not validate the new binding; the previous file was restored." >&2
+    return 1
+  fi
+
+  if [[ -n ${config_errors//[[:space:]]/} ]]; then
+    mv "$original_file" "$BINDINGS_FILE"
+    "$HYPRCTL_BIN" reload >/dev/null 2>&1 || true
+    echo "The new binding caused a Hyprland configuration error and was rolled back:" >&2
+    printf '%s\n' "$config_errors" >&2
+    return 1
+  fi
+
+  rm -f "$original_file"
+}
+
+binding_add() {
+  local keys=${1:-$DEFAULT_BINDING} current_binding conflict candidate_file
+
+  validate_binding "$keys"
+  if [[ ! -f $BINDINGS_FILE ]]; then
+    echo "Could not find $BINDINGS_FILE." >&2
+    return 1
+  fi
+
+  current_binding=$(binding_key_from_block || true)
+  if [[ -n $current_binding ]] &&
+     [[ $(normalize_binding "$current_binding") == "$(normalize_binding "$keys")" ]]; then
+    echo "Text Polish is already bound to $current_binding."
+    return 0
+  fi
+
+  if conflict=$(binding_conflict "$keys"); then
+    echo "Cannot bind Text Polish to $keys because it is already used by: $conflict" >&2
+    return 1
+  fi
+
+  check_hyprland_config
+  candidate_file=$(mktemp "$(dirname "$BINDINGS_FILE")/.bindings.lua.XXXXXX")
+  if ! bindings_without_managed_block >"$candidate_file"; then
+    rm -f "$candidate_file"
+    return 1
+  fi
+  binding_entry "$keys" >>"$candidate_file"
+  apply_bindings_file "$candidate_file"
+  echo "Bound Text Polish to $keys."
+}
+
+binding_remove() {
+  local candidate_file
+
+  if [[ ! -f $BINDINGS_FILE ]] || ! grep -Fq -- "$BINDING_BLOCK_BEGIN" "$BINDINGS_FILE"; then
+    echo "Text Polish does not manage a Hyprland binding."
+    return 0
+  fi
+
+  check_hyprland_config
+  candidate_file=$(mktemp "$(dirname "$BINDINGS_FILE")/.bindings.lua.XXXXXX")
+  if ! bindings_without_managed_block >"$candidate_file"; then
+    rm -f "$candidate_file"
+    return 1
+  fi
+  apply_bindings_file "$candidate_file"
+  echo "Removed the Text Polish binding."
+}
+
+binding_status() {
+  local keys
+  keys=$(binding_key_from_block || true)
+  if [[ -n $keys ]]; then
+    echo "Text Polish is bound to $keys."
+    return 0
+  fi
+
+  echo "Text Polish does not manage a Hyprland binding."
+  return 1
+}
+
 agent_name() {
   case "$1" in
     pi) echo "Pi" ;;
@@ -176,6 +373,15 @@ case "${1:-}" in
       add) menu_add ;;
       remove) menu_remove ;;
       status) menu_status ;;
+      *) usage >&2; exit 2 ;;
+    esac
+    exit
+    ;;
+  binding)
+    case "${2:-}" in
+      add) binding_add "${3:-$DEFAULT_BINDING}" ;;
+      remove) binding_remove ;;
+      status) binding_status ;;
       *) usage >&2; exit 2 ;;
     esac
     exit
