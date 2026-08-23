@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "vandaimer.text-polish",
+  "name": "Text Polish",
+  "version": "1.0.0",
+  "author": "vandaimer",
+  "description": "Correct and refine clipboard text with Omarchy's default agent",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "TextPolish.qml"
+  }
+}
