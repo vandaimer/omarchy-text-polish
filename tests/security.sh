@@ -71,12 +71,18 @@ export MOCK_PROMPT_FILE="$fixture/state/prompt"
 export MOCK_COPY_FILE="$fixture/state/copied"
 export MOCK_OUTPUT="Polished text"
 
-secret="private-text-$RANDOM"
+frame() {
+  local value=$1
+  local LC_ALL=C
+  printf '%s\n%s' "${#value}" "$value"
+}
+
+secret="private-text-$RANDOM-ação"
 for agent in codex claude opencode gemini copilot crush grok omp pi; do
   export MOCK_AGENT=$agent
   : >"$MOCK_ARGV_FILE"
   : >"$MOCK_PROMPT_FILE"
-  output=$(printf '%s\0' "$secret" | "$HELPER" --run fix)
+  output=$(frame "$secret" | "$HELPER" --run fix)
 
   [[ $output == "$MOCK_OUTPUT" ]]
   ! grep -Fq "$secret" "$MOCK_ARGV_FILE"
@@ -84,9 +90,20 @@ for agent in codex claude opencode gemini copilot crush grok omp pi; do
   [[ $(<"$MOCK_COPY_FILE") == "$MOCK_OUTPUT" ]]
 done
 
-copy_secret="copy-$secret"
-printf '%s\0' "$copy_secret" | "$HELPER" --copy
+copy_secret=$'copy-'"$secret"$'\nsecond line'
+frame "$copy_secret" | "$HELPER" --copy
 [[ $(<"$MOCK_COPY_FILE") == "$copy_secret" ]]
+
+set +e
+printf 'invalid\ntext' | "$HELPER" --copy >"$fixture/state/invalid-frame.out" 2>"$fixture/state/invalid-frame.err"
+invalid_frame_status=$?
+printf '5\nabc' | "$HELPER" --copy >"$fixture/state/short-frame.out" 2>"$fixture/state/short-frame.err"
+short_frame_status=$?
+set -e
+[[ $invalid_frame_status -ne 0 ]]
+grep -Fq "Could not read the Text frame" "$fixture/state/invalid-frame.err"
+[[ $short_frame_status -ne 0 ]]
+grep -Fq "Could not read Text" "$fixture/state/short-frame.err"
 
 export MOCK_CLIPBOARD="clipboard-$secret"
 export MOCK_CLIPBOARD_BYTES=0
@@ -95,8 +112,8 @@ clipboard_output=$("$HELPER" --clipboard)
 
 set +e
 {
+  printf '16385\n'
   head -c 16385 /dev/zero | tr '\0' z
-  printf '\0'
 } | "$HELPER" --run fix >"$fixture/state/oversize-input.out" 2>"$fixture/state/oversize-input.err"
 input_status=$?
 set -e
@@ -115,7 +132,7 @@ export MOCK_CLIPBOARD_BYTES=0
 export MOCK_AGENT=codex
 export MOCK_OUTPUT_BYTES=65537
 set +e
-printf '%s\0' "$secret" | "$HELPER" --run fix >"$fixture/state/oversize-output.out" 2>"$fixture/state/oversize-output.err"
+frame "$secret" | "$HELPER" --run fix >"$fixture/state/oversize-output.out" 2>"$fixture/state/oversize-output.err"
 output_status=$?
 set -e
 [[ $output_status -ne 0 ]]

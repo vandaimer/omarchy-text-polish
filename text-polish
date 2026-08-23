@@ -34,7 +34,7 @@ Internal commands:
   text-polish --copy
   text-polish --run <mode>
 
-The --copy and --run commands read NUL-terminated text from stdin.
+The --copy and --run commands read byte-counted text frames from stdin.
 USAGE
 }
 
@@ -373,15 +373,22 @@ agent_binary() {
 
 read_framed_text() {
   local destination=$1 max_bytes=$2 label=$3
-  local LC_ALL=C framed_value=""
+  local LC_ALL=C byte_count="" framed_value=""
 
-  if ! IFS= read -r -d '' -n "$((max_bytes + 1))" framed_value; then
-    echo "Could not read $label from the private input stream." >&2
+  if ! IFS= read -r -d $'\n' -n 7 byte_count ||
+     [[ ! $byte_count =~ ^[0-9]+$ ]] ||
+     ((${#byte_count} > 5)); then
+    echo "Could not read the $label frame from the private input stream." >&2
     return 2
   fi
 
-  if ((${#framed_value} > max_bytes)); then
+  if ((byte_count > max_bytes)); then
     echo "$label exceeds the $((max_bytes / 1024)) KiB limit." >&2
+    return 2
+  fi
+
+  if ((byte_count > 0)) && ! IFS= read -r -N "$byte_count" framed_value; then
+    echo "Could not read $label from the private input stream." >&2
     return 2
   fi
 

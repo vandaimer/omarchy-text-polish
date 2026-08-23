@@ -15,6 +15,7 @@ Item {
   property bool opened: false
   property bool busy: false
   property bool processExited: false
+  property bool runFinalized: false
   property int processExitCode: -1
   property string processOutput: ""
   property string processError: ""
@@ -44,6 +45,7 @@ Item {
   readonly property int maxInputBytes: 16384
   readonly property int maxOutputChars: 65537
   readonly property int maxErrorChars: 16385
+  readonly property int runTimeoutMs: 120000
 
   property color background: Color.menu.background
   property color foreground: Color.menu.text
@@ -63,6 +65,10 @@ Item {
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(payloadJson || "{}") } catch (e) { payload = ({}) }
+
+    // Never let a missed exit notification leave stale UI state that discards
+    // the next explicit input.
+    if (root.busy && !fixProc.running) root.recoverStoppedRun()
 
     root.opened = true
     root.statusError = false
@@ -119,6 +125,23 @@ Item {
       index += units
     }
     return { text: text.slice(0, index), truncated: index < text.length }
+  }
+
+  function utf8ByteLength(value) {
+    var text = String(value || "")
+    var bytes = 0
+    var index = 0
+    while (index < text.length) {
+      var codePoint = text.codePointAt(index)
+      bytes += codePoint <= 0x7f ? 1 : (codePoint <= 0x7ff ? 2 : (codePoint <= 0xffff ? 3 : 4))
+      index += codePoint > 0xffff ? 2 : 1
+    }
+    return bytes
+  }
+
+  function writeFramed(process, value) {
+    var text = String(value || "")
+    process.write(root.utf8ByteLength(text) + "\n" + text)
   }
 
   function setInputText(value, sourceLabel) {
@@ -181,12 +204,13 @@ Item {
   }
 
   function runFix() {
-    if (root.busy || !root.agentReady || inputEdit.text.trim() === "") return
+    if (root.busy || fixProc.running || !root.agentReady || inputEdit.text.trim() === "") return
 
     root.busy = true
     root.statusError = false
     root.statusText = root.modeLabel() + " with " + root.defaultAgentName + "…"
     root.processExited = false
+    root.runFinalized = false
     root.processExitCode = -1
     root.processOutput = ""
     root.processError = ""
@@ -196,13 +220,32 @@ Item {
 
     root.pendingRunText = inputEdit.text
     fixProc.command = [root.helperPath, "--run", root.mode]
+    runTimeout.restart()
     fixProc.running = true
   }
 
-  function maybeFinishRun() {
-    if (!root.processExited) return
-
+  function recoverStoppedRun() {
+    runTimeout.stop()
+    runExitFallback.stop()
     root.busy = false
+    root.processExited = false
+    root.runFinalized = true
+    root.processExitCode = -1
+    root.processOutput = ""
+    root.processError = ""
+    root.processOutputOverflow = false
+    root.processErrorOverflow = false
+    root.pendingRunText = ""
+  }
+
+  function maybeFinishRun() {
+    if (!root.processExited || root.runFinalized) return
+
+    root.runFinalized = true
+    runTimeout.stop()
+    runExitFallback.stop()
+    root.busy = false
+    root.pendingRunText = ""
     var output = root.withoutFramingNewline(root.processOutput)
     var error = root.withoutFramingNewline(root.processError)
     if (root.processOutputOverflow || root.processErrorOverflow) {
@@ -319,13 +362,46 @@ Item {
       }
     }
     onStarted: {
-      write(root.pendingRunText + "\u0000")
+      root.writeFramed(fixProc, root.pendingRunText)
       root.pendingRunText = ""
     }
     onExited: function(exitCode) {
       root.processExitCode = exitCode
       root.processExited = true
       Qt.callLater(root.maybeFinishRun)
+    }
+    onRunningChanged: {
+      if (!running && root.busy && !root.processExited)
+        runExitFallback.restart()
+    }
+  }
+
+  Timer {
+    id: runExitFallback
+    interval: 100
+    repeat: false
+    onTriggered: {
+      if (!root.busy || fixProc.running || root.processExited) return
+      if (root.processError.trim() === "")
+        root.processError = "Processing stopped unexpectedly\n"
+      root.processExitCode = -1
+      root.processExited = true
+      root.maybeFinishRun()
+    }
+  }
+
+  Timer {
+    id: runTimeout
+    interval: root.runTimeoutMs
+    repeat: false
+    onTriggered: {
+      if (!root.busy) return
+      root.processError = "Processing timed out after 2 minutes\n"
+      root.processExitCode = -1
+      root.processExited = true
+      root.pendingRunText = ""
+      if (fixProc.running) fixProc.signal(9)
+      root.maybeFinishRun()
     }
   }
 
@@ -340,7 +416,7 @@ Item {
       }
     }
     onStarted: {
-      write(root.pendingCopyText + "\u0000")
+      root.writeFramed(copyProc, root.pendingCopyText)
       root.pendingCopyText = ""
     }
     onExited: function(exitCode) {
