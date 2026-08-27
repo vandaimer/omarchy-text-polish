@@ -96,6 +96,11 @@ for agent in codex claude opencode gemini copilot crush grok omp pi; do
   fi
 done
 
+no_copy_marker="unchanged-$RANDOM"
+printf '%s' "$no_copy_marker" >"$MOCK_COPY_FILE"
+frame "$secret" | "$HELPER" --run fix --no-copy >/dev/null
+[[ $(<"$MOCK_COPY_FILE") == "$no_copy_marker" ]]
+
 copy_secret=$'copy-'"$secret"$'\nsecond line'
 frame "$copy_secret" | "$HELPER" --copy
 [[ $(<"$MOCK_COPY_FILE") == "$copy_secret" ]]

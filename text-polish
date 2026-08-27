@@ -641,9 +641,11 @@ if [[ -z ${result//[[:space:]]/} ]]; then
   exit 4
 fi
 
-if ! printf '%s' "$result" | wl-copy; then
-  echo "The text was processed, but it could not be copied to the clipboard." >&2
-  exit 5
+if [[ ${3:-} != "--no-copy" ]]; then
+  if ! printf '%s' "$result" | wl-copy; then
+    echo "The text was processed, but it could not be copied to the clipboard." >&2
+    exit 5
+  fi
 fi
 
 printf '%s\n' "$result"

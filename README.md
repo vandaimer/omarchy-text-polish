@@ -10,8 +10,10 @@ in `Setup > Defaults > Agent` and preserves the language of the original text.
 - Improve clarity and flow.
 - Shorten text without losing important information.
 - Rewrite text in a more formal tone.
-- Review the polished text as a lightweight suggestion before using it.
-- Copy the result to the clipboard automatically.
+- Start in a compact, keyboard-first quick-fix window.
+- Show each result first as a compact Quick Fix with an isolated diff.
+- Expand on demand into a contextual review with the changed wording highlighted.
+- Accept, dismiss, or copy a suggestion before changing the clipboard.
 - Use Omarchy's default coding agent instead of a hard-coded provider.
 - Stay out of the status bar.
 
@@ -52,7 +54,14 @@ Remove only the menu block managed by Text Polish:
 1. Copy some text.
 2. Open Text Polish from the Omarchy menu.
 3. Choose a mode and press `Ctrl + Enter`.
-4. The result appears below the input and is copied automatically.
+4. Review the suggestion, then press `Enter` to accept and copy it or
+   `Ctrl + D` to dismiss it.
+
+Text Polish opens as a compact input and keeps the agent result in a compact
+Quick Fix card with accept, copy, and dismiss actions. Choose **Review details**
+to expand the same suggestion into the two-column review. The review isolates
+the changed wording, keeps the original text visible, and leaves the clipboard
+untouched until you accept or explicitly copy the result.
 
 ## Optional keybinding
 
@@ -118,11 +127,30 @@ support file input) rather than process arguments. Agent output is capped at
 
 ## Development
 
-Validate the plugin before publishing changes:
+Run the full automated suite before publishing changes:
+
+```bash
+tests/run.sh
+```
+
+The suite validates the QML and shell helper, runs the transport/security
+fixtures, and uses Qt 6 Quick Test offscreen to cover text diffing, view states,
+UTF-8 limits, HTML escaping, and keyboard routing in both the editor and a
+focused result button. It deliberately uses `/usr/lib/qt6/bin/qmltestrunner`
+when available because `/usr/bin/qmltestrunner` may belong to Qt 5.
+
+An optional live smoke test opens the installed plugin in the current Hyprland
+session, verifies its layer, sends `Esc`, and confirms that the layer closes:
+
+```bash
+RUN_LIVE_UI_TESTS=1 tests/run.sh
+```
+
+Individual validation commands remain available:
 
 ```bash
 omarchy plugin validate .
-qmllint TextPolish.qml
+qmllint TextPolish.qml TextPolishKeyRouter.qml tests/qml/*.qml
 bash -n text-polish
 tests/security.sh
 ```
