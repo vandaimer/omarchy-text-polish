@@ -35,6 +35,7 @@ Internal commands:
   text-polish --run <mode>
 
 The --copy and --run commands read byte-counted text frames from stdin.
+The --run command writes the processed text to stdout without changing the clipboard.
 USAGE
 }
 
@@ -639,13 +640,6 @@ result=$(<"$output_file")
 if [[ -z ${result//[[:space:]]/} ]]; then
   echo "$(agent_name "$agent") returned an empty result." >&2
   exit 4
-fi
-
-if [[ ${3:-} != "--no-copy" ]]; then
-  if ! printf '%s' "$result" | wl-copy; then
-    echo "The text was processed, but it could not be copied to the clipboard." >&2
-    exit 5
-  fi
 fi
 
 printf '%s\n' "$result"

@@ -6,43 +6,40 @@ Item {
   property bool active: true
   property bool hasResult: false
 
-  signal closeRequested()
-  signal runRequested()
-  signal acceptRequested()
-  signal dismissRequested()
+  signal closeRequested
+  signal runRequested
+  signal acceptRequested
+  signal dismissRequested
 
   focus: root.active
   Keys.priority: Keys.BeforeItem
-  Keys.onPressed: function(event) {
-    if (!root.active) return
+  Keys.onPressed: function (event) {
+    if (!root.active)
+      return;
+    var controlPressed = (event.modifiers & Qt.ControlModifier) !== 0;
+    var enterPressed = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
 
     if (event.key === Qt.Key_Escape) {
-      root.closeRequested()
-      event.accepted = true
-      return
+      root.closeRequested();
+      event.accepted = true;
+      return;
     }
 
-    if (!root.hasResult
-        && (event.modifiers & Qt.ControlModifier)
-        && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-      root.runRequested()
-      event.accepted = true
-      return
+    if (!root.hasResult && controlPressed && enterPressed) {
+      root.runRequested();
+      event.accepted = true;
+      return;
     }
 
-    if (root.hasResult
-        && !(event.modifiers & Qt.ControlModifier)
-        && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-      root.acceptRequested()
-      event.accepted = true
-      return
+    if (root.hasResult && !controlPressed && enterPressed) {
+      root.acceptRequested();
+      event.accepted = true;
+      return;
     }
 
-    if (root.hasResult
-        && (event.modifiers & Qt.ControlModifier)
-        && event.key === Qt.Key_D) {
-      root.dismissRequested()
-      event.accepted = true
+    if (root.hasResult && controlPressed && event.key === Qt.Key_D) {
+      root.dismissRequested();
+      event.accepted = true;
     }
   }
 }

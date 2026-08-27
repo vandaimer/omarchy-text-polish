@@ -20,6 +20,7 @@ fi
 
 qmllint \
   "$ROOT_DIR/TextPolish.qml" \
+  "$ROOT_DIR/TextPolishChangePreview.qml" \
   "$ROOT_DIR/TextPolishKeyRouter.qml" \
   "$ROOT_DIR/tests/qml/tst_logic.qml" \
   "$ROOT_DIR/tests/qml/tst_keyboard.qml"

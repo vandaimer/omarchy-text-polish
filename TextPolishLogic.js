@@ -1,25 +1,50 @@
 .pragma library
 
+var MODE_INFO = {
+  fix: {
+    label: "Fix",
+    title: "GRAMMAR",
+    reason: "Grammar, spelling, punctuation, or agreement correction."
+  },
+  improve: {
+    label: "Improve",
+    title: "CLARITY",
+    reason: "Clearer, more natural wording while preserving your voice."
+  },
+  shorten: {
+    label: "Shorten",
+    title: "CONCISENESS",
+    reason: "A more direct version without unnecessary wording."
+  },
+  formal: {
+    label: "Formalize",
+    title: "TONE",
+    reason: "A more professional tone with the same meaning."
+  }
+}
+
+function modeInfo(mode) {
+  return MODE_INFO[mode] || MODE_INFO.fix
+}
+
 function modeLabel(mode) {
-  if (mode === "improve") return "Improve"
-  if (mode === "shorten") return "Shorten"
-  if (mode === "formal") return "Formalize"
-  return "Fix"
+  return modeInfo(mode).label
 }
 
 function suggestionTitle(mode) {
-  if (mode === "improve") return "CLARITY"
-  if (mode === "shorten") return "CONCISENESS"
-  if (mode === "formal") return "TONE"
-  return "GRAMMAR"
+  return modeInfo(mode).title
 }
 
 function suggestionReason(mode, changed) {
   if (!changed) return "Your text is already polished."
-  if (mode === "improve") return "Clearer, more natural wording while preserving your voice."
-  if (mode === "shorten") return "A more direct version without unnecessary wording."
-  if (mode === "formal") return "A more professional tone with the same meaning."
-  return "Grammar, spelling, punctuation, or agreement correction."
+  return modeInfo(mode).reason
+}
+
+function utf8Width(codePoint) {
+  if (codePoint <= 0x7f) return 1
+  if (codePoint <= 0x7ff) return 2
+  if (codePoint <= 0xffff) return 3
+  return 4
 }
 
 function utf8Prefix(value, byteLimit) {
@@ -29,7 +54,7 @@ function utf8Prefix(value, byteLimit) {
   while (index < text.length) {
     var codePoint = text.codePointAt(index)
     var units = codePoint > 0xffff ? 2 : 1
-    var width = codePoint <= 0x7f ? 1 : (codePoint <= 0x7ff ? 2 : (codePoint <= 0xffff ? 3 : 4))
+    var width = utf8Width(codePoint)
     if (bytes + width > byteLimit) break
     bytes += width
     index += units
@@ -43,7 +68,7 @@ function utf8ByteLength(value) {
   var index = 0
   while (index < text.length) {
     var codePoint = text.codePointAt(index)
-    bytes += codePoint <= 0x7f ? 1 : (codePoint <= 0x7ff ? 2 : (codePoint <= 0xffff ? 3 : 4))
+    bytes += utf8Width(codePoint)
     index += codePoint > 0xffff ? 2 : 1
   }
   return bytes
@@ -81,10 +106,9 @@ function computeDiff(originalValue, suggestionValue) {
   }
 }
 
-function compactChange(value, emptyLabel) {
+function displayChange(value, emptyLabel) {
   var compact = String(value || "").trim().replace(/\s+/g, " ")
-  if (compact === "") return emptyLabel
-  return compact.length > 96 ? compact.slice(0, 93) + "…" : compact
+  return compact === "" ? emptyLabel : compact
 }
 
 function escapeHtml(value) {
@@ -105,9 +129,4 @@ function highlightedOriginal(diff, originalText) {
 function wordCount(value) {
   var trimmed = String(value || "").trim()
   return trimmed === "" ? 0 : trimmed.split(/\s+/).length
-}
-
-function viewState(resultText, reviewExpanded) {
-  if (String(resultText || "").trim() === "") return "input"
-  return reviewExpanded ? "review" : "quick-fix"
 }

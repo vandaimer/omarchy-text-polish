@@ -55,7 +55,7 @@ Remove only the menu block managed by Text Polish:
 2. Open Text Polish from the Omarchy menu.
 3. Choose a mode and press `Ctrl + Enter`.
 4. Review the suggestion, then press `Enter` to accept and copy it or
-   `Ctrl + D` to dismiss it.
+`Ctrl + D` to dismiss it.
 
 Text Polish opens as a compact input and keeps the agent result in a compact
 Quick Fix card with accept, copy, and dismiss actions. Choose **Review details**
@@ -150,7 +150,7 @@ Individual validation commands remain available:
 
 ```bash
 omarchy plugin validate .
-qmllint TextPolish.qml TextPolishKeyRouter.qml tests/qml/*.qml
+qmllint TextPolish.qml TextPolishChangePreview.qml TextPolishKeyRouter.qml tests/qml/*.qml
 bash -n text-polish
 tests/security.sh
 ```

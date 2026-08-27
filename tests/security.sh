@@ -78,6 +78,8 @@ frame() {
 }
 
 secret="private-text-$RANDOM-ação"
+run_copy_marker="unchanged-$RANDOM"
+printf '%s' "$run_copy_marker" >"$MOCK_COPY_FILE"
 for agent in codex claude opencode gemini copilot crush grok omp pi; do
   export MOCK_AGENT=$agent
   : >"$MOCK_ARGV_FILE"
@@ -88,18 +90,13 @@ for agent in codex claude opencode gemini copilot crush grok omp pi; do
   ! grep -Fq "$secret" "$MOCK_ARGV_FILE"
   grep -Fq "$secret" "$MOCK_PROMPT_FILE"
   grep -Fq "Keep each sentence's time frame internally consistent" "$MOCK_PROMPT_FILE"
-  [[ $(<"$MOCK_COPY_FILE") == "$MOCK_OUTPUT" ]]
+  [[ $(<"$MOCK_COPY_FILE") == "$run_copy_marker" ]]
 
   if [[ $agent == codex ]]; then
     grep -Fq 'model_reasoning_effort="low"' "$MOCK_ARGV_FILE"
     grep -Fq 'model_verbosity="low"' "$MOCK_ARGV_FILE"
   fi
 done
-
-no_copy_marker="unchanged-$RANDOM"
-printf '%s' "$no_copy_marker" >"$MOCK_COPY_FILE"
-frame "$secret" | "$HELPER" --run fix --no-copy >/dev/null
-[[ $(<"$MOCK_COPY_FILE") == "$no_copy_marker" ]]
 
 copy_secret=$'copy-'"$secret"$'\nsecond line'
 frame "$copy_secret" | "$HELPER" --copy
