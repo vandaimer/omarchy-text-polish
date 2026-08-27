@@ -10,6 +10,7 @@ in `Setup > Defaults > Agent` and preserves the language of the original text.
 - Improve clarity and flow.
 - Shorten text without losing important information.
 - Rewrite text in a more formal tone.
+- Review the polished text as a lightweight suggestion before using it.
 - Copy the result to the clipboard automatically.
 - Use Omarchy's default coding agent instead of a hard-coded provider.
 - Stay out of the status bar.

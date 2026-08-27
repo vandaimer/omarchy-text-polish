@@ -53,14 +53,15 @@ Item {
   property color border: Color.menu.border
   property color accent: Color.accent
   property color scrim: Color.menu.scrim
-  property var cardBorderSpec: Border.surfaceSpec("menu", "border", border, Math.max(1, Style.space(2)))
+  property color softFill: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.045)
+  property color softFillHover: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.07)
+  property color accentFill: Qt.rgba(accent.r, accent.g, accent.b, 0.12)
+  property var cardBorderSpec: Border.surfaceSpec("menu", "border", border, Math.max(1, Style.normalBorderWidth))
   readonly property int cornerRadius: Style.cornerRadius
   property string fontFamily: Style.font.menuFamily
   property int contentMargin: Style.spacing.panelPadding
-  property int contentSpacing: Style.spacing.sm
-  property int cardWidth: Math.min(
-    Math.max(Style.space(420), modeButtons.implicitWidth + contentMargin * 2 + Style.spacing.xs),
-    panel.width - Style.gapsOut * 2)
+  property int contentSpacing: Style.spacing.xxl
+  property int cardWidth: Math.min(Style.space(520), panel.width - Style.gapsOut * 2)
 
   function open(payloadJson) {
     var payload = ({})
@@ -438,7 +439,7 @@ Item {
 
     Rectangle {
       anchors.fill: parent
-      color: root.scrim
+      color: Qt.rgba(root.scrim.r, root.scrim.g, root.scrim.b, root.scrim.a * 0.72)
     }
 
     MouseArea {
@@ -472,21 +473,30 @@ Item {
         Row {
           id: header
           width: parent.width
-          height: Math.max(titleRow.implicitHeight, agentBadge.height, closeButton.implicitHeight)
-          spacing: Style.spacing.sm
+          height: Math.max(brandMark.height, titleBlock.implicitHeight, closeButton.implicitHeight)
+          spacing: Style.spacing.md
 
-          Row {
-            id: titleRow
-            spacing: Style.spacing.xs
+          Rectangle {
+            id: brandMark
+            width: Style.space(32)
+            height: width
+            radius: root.cornerRadius
+            color: root.accentFill
             anchors.verticalCenter: parent.verticalCenter
 
             Text {
+              anchors.centerIn: parent
               text: "󰚩"
               color: root.accent
               font.family: Style.font.family
               font.pixelSize: Style.font.icon
-              anchors.verticalCenter: parent.verticalCenter
             }
+          }
+
+          Column {
+            id: titleBlock
+            spacing: Style.spacing.xxs
+            anchors.verticalCenter: parent.verticalCenter
 
             Text {
               text: "Text Polish"
@@ -494,31 +504,30 @@ Item {
               font.family: root.fontFamily
               font.pixelSize: Style.font.heading
               font.bold: true
-              anchors.verticalCenter: parent.verticalCenter
             }
-          }
 
-          BorderSurface {
-            id: agentBadge
-            width: agentText.implicitWidth + Style.spacing.md * 2
-            height: Style.space(28)
-            radius: height / 2
-            color: Style.controlFill(false, false, root.foreground, root.accent)
-            borderSpec: Border.controlSpec("normal", root.foreground, root.accent)
-            anchors.verticalCenter: parent.verticalCenter
+            Row {
+              spacing: Style.spacing.sm
 
-            Text {
-              id: agentText
-              anchors.centerIn: parent
-              text: root.agentReady ? "Default: " + root.defaultAgentName : "Reading default…"
-              color: root.muted
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
+              Rectangle {
+                width: Style.space(6)
+                height: width
+                radius: width / 2
+                color: root.statusError ? Color.error : (root.agentReady ? root.accent : root.muted)
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Text {
+                text: root.agentReady ? "Powered by " + root.defaultAgentName : "Connecting to your agent…"
+                color: root.muted
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
             }
           }
 
           Item {
-            width: Math.max(0, parent.width - titleRow.width - agentBadge.width - closeButton.width - parent.spacing * 3)
+            width: Math.max(0, parent.width - brandMark.width - titleBlock.width - closeButton.width - parent.spacing * 3)
             height: 1
           }
 
@@ -526,120 +535,156 @@ Item {
             id: closeButton
             iconText: "󰅖"
             tooltipText: "Close"
-            foreground: root.foreground
+            foreground: root.muted
             focusable: true
+            horizontalPadding: Style.spacing.md
+            verticalPadding: Style.spacing.md
             anchors.verticalCenter: parent.verticalCenter
             onClicked: root.dismiss()
           }
         }
 
-        Row {
+        Item {
           id: modeBar
           width: parent.width
-          height: modeButtons.implicitHeight
-          spacing: 0
+          height: modeChips.implicitHeight
 
-          ButtonGroup {
-            id: modeButtons
-            options: [
-              { value: "fix", label: "Fix" },
-              { value: "improve", label: "Improve" },
-              { value: "shorten", label: "Shorten" },
-              { value: "formal", label: "Formalize" }
-            ]
-            value: root.mode
-            foreground: root.foreground
-            background: root.background
-            accent: root.accent
-            fontFamily: root.fontFamily
-            onChanged: function(value) {
-              root.mode = value
-              Qt.callLater(function() { inputEdit.forceActiveFocus() })
+          Row {
+            id: modeChips
+            spacing: Style.spacing.xs
+
+            Repeater {
+              model: [
+                { value: "fix", label: "Fix" },
+                { value: "improve", label: "Improve" },
+                { value: "shorten", label: "Shorten" },
+                { value: "formal", label: "Formal" }
+              ]
+
+              delegate: Button {
+                required property var modelData
+                text: modelData.label
+                selected: root.mode === modelData.value
+                focusable: true
+                foreground: root.foreground
+                background: "transparent"
+                accent: root.accent
+                fontFamily: root.fontFamily
+                fontSize: Style.font.caption
+                horizontalPadding: Style.spacing.lg
+                verticalPadding: Style.spacing.sm
+                onClicked: {
+                  root.mode = modelData.value
+                  Qt.callLater(function() { inputEdit.forceActiveFocus() })
+                }
+              }
             }
           }
 
-        }
-
-        Row {
-          id: inputHeader
-          width: parent.width
-          height: Math.max(inputLabel.implicitHeight, inputCount.implicitHeight)
-
           Text {
-            id: inputLabel
-            text: "Text"
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-            font.bold: true
-          }
-
-          Item { width: parent.width - inputLabel.width - inputCount.width; height: 1 }
-
-          Text {
-            id: inputCount
-            text: inputEdit.length + " chars"
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Ctrl  ↵"
             color: root.muted
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
           }
         }
 
-        BorderSurface {
-          id: inputSurface
+        Column {
+          id: inputBlock
           width: parent.width
-          height: Style.space(120)
-          color: Style.controlFill(inputEdit.activeFocus, inputHover.hovered, root.foreground, root.accent)
-          borderSpec: Border.controlSpec(inputEdit.activeFocus ? "focus" : (inputHover.hovered ? "hover-cursor" : "normal"), root.foreground, root.accent)
-          radius: root.cornerRadius
-          padding: Style.spacing.md
-          clip: true
+          spacing: Style.spacing.md
 
-          HoverHandler { id: inputHover }
+          Row {
+            width: parent.width
+            height: Math.max(inputLabel.implicitHeight, inputCount.implicitHeight)
 
-          Controls.ScrollView {
-            anchors.fill: parent
-            anchors.topMargin: inputSurface.contentTopInset
-            anchors.rightMargin: inputSurface.contentRightInset
-            anchors.bottomMargin: inputSurface.contentBottomInset
-            anchors.leftMargin: inputSurface.contentLeftInset
+            Text {
+              id: inputLabel
+              text: "Your text"
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+
+            Item { width: parent.width - inputLabel.width - inputCount.width; height: 1 }
+
+            Text {
+              id: inputCount
+              text: inputEdit.length + " characters"
+              color: root.muted
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+          }
+
+          BorderSurface {
+            id: inputSurface
+            width: parent.width
+            height: Style.space(root.hasResult ? 120 : 150)
+            color: inputEdit.activeFocus ? root.softFillHover : (inputHover.hovered ? root.softFillHover : root.softFill)
+            borderSpec: inputEdit.activeFocus
+              ? Border.controlSpec("focus", root.foreground, root.accent)
+              : Border.none()
+            radius: root.cornerRadius
+            padding: Style.spacing.xxl
             clip: true
 
-            Controls.TextArea {
-              id: inputEdit
-              color: root.foreground
-              selectionColor: Style.selectionFillFor(root.foreground, root.accent)
-              selectedTextColor: root.foreground
-              placeholderText: "Paste or type your text…"
-              placeholderTextColor: root.muted
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              wrapMode: TextEdit.Wrap
-              selectByMouse: true
-              background: null
-              padding: 0
+            Behavior on height {
+              NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+            }
 
-              property bool applyingLimit: false
-              onTextChanged: {
-                if (applyingLimit) return
-                var limited = root.utf8Prefix(text, root.maxInputBytes)
-                if (!limited.truncated) return
-                applyingLimit = true
-                text = limited.text
-                cursorPosition = length
-                applyingLimit = false
-                root.statusError = true
-                root.statusText = "Input exceeds the 16 KiB limit"
-              }
+            Behavior on color { ColorAnimation { duration: 120 } }
 
-              Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Escape) {
-                  root.dismiss()
-                  event.accepted = true
-                } else if ((event.modifiers & Qt.ControlModifier)
-                           && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
-                  root.runFix()
-                  event.accepted = true
+            HoverHandler { id: inputHover }
+
+            Controls.ScrollView {
+              anchors.fill: parent
+              anchors.topMargin: inputSurface.contentTopInset
+              anchors.rightMargin: inputSurface.contentRightInset
+              anchors.bottomMargin: inputSurface.contentBottomInset
+              anchors.leftMargin: inputSurface.contentLeftInset
+              clip: true
+
+              Controls.TextArea {
+                id: inputEdit
+                readOnly: root.busy
+                color: root.foreground
+                selectionColor: Style.selectionFillFor(root.foreground, root.accent)
+                selectedTextColor: root.foreground
+                placeholderText: "Paste or type something you want to polish…"
+                placeholderTextColor: root.muted
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                wrapMode: TextEdit.Wrap
+                selectByMouse: true
+                background: null
+                padding: 0
+
+                property bool applyingLimit: false
+                onTextChanged: {
+                  if (applyingLimit) return
+                  var limited = root.utf8Prefix(text, root.maxInputBytes)
+                  if (!limited.truncated) return
+                  applyingLimit = true
+                  text = limited.text
+                  cursorPosition = length
+                  applyingLimit = false
+                  root.statusError = true
+                  root.statusText = "Input exceeds the 16 KiB limit"
+                }
+
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_Escape) {
+                    root.dismiss()
+                    event.accepted = true
+                  } else if ((event.modifiers & Qt.ControlModifier)
+                             && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                    root.runFix()
+                    event.accepted = true
+                  }
                 }
               }
             }
@@ -650,28 +695,28 @@ Item {
           id: resultBlock
           width: parent.width
           visible: root.hasResult
-          spacing: Style.spacing.xs
+          spacing: Style.spacing.md
 
           Row {
             width: parent.width
-            height: Math.max(resultLabel.implicitHeight, resultCount.implicitHeight)
+            height: Math.max(resultLabel.implicitHeight, copiedLabel.implicitHeight)
 
             Text {
               id: resultLabel
-              text: "Result"
-              color: root.foreground
+              text: "Suggestion"
+              color: root.accent
               font.family: root.fontFamily
-              font.pixelSize: Style.font.body
+              font.pixelSize: Style.font.bodySmall
               font.bold: true
             }
 
-            Item { width: parent.width - resultLabel.width - resultCount.width; height: 1 }
+            Item { width: parent.width - resultLabel.width - copiedLabel.width; height: 1 }
 
             Text {
-              id: resultCount
-              text: resultEdit.length + " chars"
+              id: copiedLabel
+              text: "󰄬  Copied"
               color: root.muted
-              font.family: root.fontFamily
+              font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
           }
@@ -679,12 +724,28 @@ Item {
           BorderSurface {
             id: resultSurface
             width: parent.width
-            height: Style.space(135)
-            color: Style.controlFill(resultEdit.activeFocus, resultHover.hovered, root.foreground, root.accent)
-            borderSpec: Border.controlSpec(resultEdit.activeFocus ? "focus" : (resultHover.hovered ? "hover-cursor" : "normal"), root.foreground, root.accent)
+            height: Style.space(130)
+            color: resultEdit.activeFocus
+              ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.16)
+              : (resultHover.hovered ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.14) : root.accentFill)
+            borderSpec: resultEdit.activeFocus
+              ? Border.controlSpec("focus", root.foreground, root.accent)
+              : Border.none()
             radius: root.cornerRadius
-            padding: Style.spacing.md
+            padding: Style.spacing.xxl
             clip: true
+
+            Behavior on color { ColorAnimation { duration: 120 } }
+
+            Rectangle {
+              width: Style.space(3)
+              height: parent.height - Style.spacing.xxl * 2
+              radius: width / 2
+              color: root.accent
+              anchors.left: parent.left
+              anchors.leftMargin: Style.spacing.md
+              anchors.verticalCenter: parent.verticalCenter
+            }
 
             HoverHandler { id: resultHover }
 
@@ -693,7 +754,7 @@ Item {
               anchors.topMargin: resultSurface.contentTopInset
               anchors.rightMargin: resultSurface.contentRightInset
               anchors.bottomMargin: resultSurface.contentBottomInset
-              anchors.leftMargin: resultSurface.contentLeftInset
+              anchors.leftMargin: resultSurface.contentLeftInset + Style.spacing.md
               clip: true
 
               Controls.TextArea {
@@ -728,8 +789,9 @@ Item {
 
           Text {
             id: statusIcon
+            visible: root.busy || root.statusError || root.hasResult
             text: root.busy ? "󰑓" : (root.statusError ? "󰅙" : "󰄬")
-            color: root.statusError ? Color.error : (root.busy ? root.accent : root.muted)
+            color: root.statusError ? Color.error : root.accent
             font.family: Style.font.family
             font.pixelSize: Style.font.icon
             anchors.verticalCenter: parent.verticalCenter
@@ -746,7 +808,7 @@ Item {
           Text {
             id: statusLabel
             width: Math.max(0, parent.width - statusIcon.width - (copyButton.visible ? copyButton.width : 0) - runButton.width - parent.spacing * (copyButton.visible ? 3 : 2))
-            text: root.statusText
+            text: root.busy || root.statusError || root.hasResult ? root.statusText : "Ready when you are"
             color: root.statusError ? Color.error : root.muted
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -757,27 +819,29 @@ Item {
           Button {
             id: copyButton
             visible: root.hasResult
-            text: "Copy"
             iconText: "󰆏"
-            bordered: true
+            tooltipText: "Copy suggestion"
             focusable: true
-            foreground: root.foreground
-            background: root.background
+            foreground: root.muted
+            background: "transparent"
             accent: root.accent
+            horizontalPadding: Style.spacing.lg
+            verticalPadding: Style.spacing.lg
             onClicked: root.copyResult()
           }
 
           Button {
             id: runButton
-            text: root.busy ? "Processing…" : root.modeLabel()
+            text: root.busy ? "Polishing…" : (root.hasResult ? "Polish again" : "Polish")
             iconText: root.busy ? "󰑓" : "󰁨"
             iconSpinning: root.busy
-            bordered: true
             selected: !root.busy && root.agentReady && inputEdit.text.trim() !== ""
             focusable: true
             foreground: root.foreground
-            background: root.background
+            background: "transparent"
             accent: root.accent
+            horizontalPadding: Style.spacing.xxl
+            verticalPadding: Style.spacing.lg
             enabled: !root.busy && root.agentReady && inputEdit.text.trim() !== ""
             opacity: enabled ? 1 : 0.42
             onClicked: root.runFix()
