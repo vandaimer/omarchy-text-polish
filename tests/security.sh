@@ -87,7 +87,13 @@ for agent in codex claude opencode gemini copilot crush grok omp pi; do
   [[ $output == "$MOCK_OUTPUT" ]]
   ! grep -Fq "$secret" "$MOCK_ARGV_FILE"
   grep -Fq "$secret" "$MOCK_PROMPT_FILE"
+  grep -Fq "Keep each sentence's time frame internally consistent" "$MOCK_PROMPT_FILE"
   [[ $(<"$MOCK_COPY_FILE") == "$MOCK_OUTPUT" ]]
+
+  if [[ $agent == codex ]]; then
+    grep -Fq 'model_reasoning_effort="low"' "$MOCK_ARGV_FILE"
+    grep -Fq 'model_verbosity="low"' "$MOCK_ARGV_FILE"
+  fi
 done
 
 copy_secret=$'copy-'"$secret"$'\nsecond line'

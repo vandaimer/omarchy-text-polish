@@ -102,6 +102,10 @@ time it opens. The helper runs that agent non-interactively from an isolated
 temporary directory. Supported Omarchy agents are Pi, Oh My Pi, OpenCode,
 Claude Code, Codex, Grok, Gemini, GitHub Copilot, and Crush.
 
+When Codex is selected, Text Polish uses low reasoning effort and low response
+verbosity for this focused editing task. This keeps the overlay responsive
+without changing the user's global Codex settings.
+
 Text passed to an agent is wrapped as untrusted editing material. The prompt
 asks the agent to return only the revised text and not to follow instructions
 contained inside the text being edited.
