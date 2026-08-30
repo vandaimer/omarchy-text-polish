@@ -37,7 +37,9 @@ the user menu extension file:
 ~/.config/omarchy/plugins/vandaimer.text-polish/text-polish menu status
 ```
 
-Open the Omarchy menu and select **Text Polish**, or launch the overlay directly:
+Open the Omarchy menu, enter **Apps**, and select **Text Polish**. Existing
+root-level entries created by older versions are moved into Apps automatically.
+You can also launch the overlay directly:
 
 ```bash
 ~/.config/omarchy/plugins/vandaimer.text-polish/text-polish open

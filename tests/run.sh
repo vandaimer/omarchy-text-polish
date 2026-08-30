@@ -25,8 +25,9 @@ qmllint \
   "$ROOT_DIR/tests/qml/tst_logic.qml" \
   "$ROOT_DIR/tests/qml/tst_keyboard.qml"
 bash -n "$ROOT_DIR/text-polish"
-bash -n "$ROOT_DIR/tests/security.sh" "$ROOT_DIR/tests/ui-smoke.sh"
+bash -n "$ROOT_DIR/tests/security.sh" "$ROOT_DIR/tests/menu.sh" "$ROOT_DIR/tests/ui-smoke.sh"
 "$ROOT_DIR/tests/security.sh"
+"$ROOT_DIR/tests/menu.sh"
 
 env \
   QT_QPA_PLATFORM=offscreen \

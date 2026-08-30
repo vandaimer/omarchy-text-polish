@@ -3,7 +3,8 @@
 set -euo pipefail
 
 readonly PLUGIN_ID="vandaimer.text-polish"
-readonly MENU_ENTRY_ID="text-polish"
+readonly MENU_ENTRY_ID="apps.text-polish"
+readonly LEGACY_MENU_ENTRY_ID="text-polish"
 readonly CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 readonly MENU_FILE="$CONFIG_HOME/omarchy/extensions/omarchy-menu.jsonc"
 readonly MENU_BLOCK_BEGIN="  // BEGIN vandaimer.text-polish"
@@ -42,7 +43,7 @@ USAGE
 menu_entry() {
   cat <<'ENTRY'
   // BEGIN vandaimer.text-polish
-  "text-polish": {
+  "apps.text-polish": {
     "icon": "󰚩",
     "label": "Text Polish",
     "action": "omarchy-shell shell toggle vandaimer.text-polish",
@@ -57,8 +58,33 @@ refresh_menu() {
   omarchy menu refresh >/dev/null 2>&1 || true
 }
 
+menu_without_managed_block() {
+  local line inside_block=false found_begin=false found_end=false
+
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == "$MENU_BLOCK_BEGIN" ]]; then
+      inside_block=true
+      found_begin=true
+      continue
+    fi
+    if [[ $line == "$MENU_BLOCK_END" ]]; then
+      inside_block=false
+      found_end=true
+      continue
+    fi
+    if [[ $inside_block == false ]]; then
+      printf '%s\n' "$line"
+    fi
+  done <"$MENU_FILE"
+
+  if [[ $found_begin != "$found_end" || $inside_block == true ]]; then
+    echo "The managed Text Polish menu block is incomplete; no changes were made." >&2
+    return 1
+  fi
+}
+
 menu_add() {
-  local menu_dir closing_index temp_file index
+  local menu_dir closing_index temp_file clean_file="" source_file index
   local -a lines
 
   menu_dir=$(dirname "$MENU_FILE")
@@ -69,11 +95,27 @@ menu_add() {
   fi
 
   if grep -Fq "\"$MENU_ENTRY_ID\":" "$MENU_FILE"; then
-    echo "Text Polish is already registered in the Omarchy menu."
+    echo "Text Polish is already registered under Apps in the Omarchy menu."
     return 0
   fi
 
-  mapfile -t lines <"$MENU_FILE"
+  source_file=$MENU_FILE
+  if grep -Fq "$MENU_BLOCK_BEGIN" "$MENU_FILE"; then
+    clean_file=$(mktemp "$menu_dir/.omarchy-menu.jsonc.clean.XXXXXX")
+    if ! menu_without_managed_block >"$clean_file"; then
+      rm -f "$clean_file"
+      return 1
+    fi
+    source_file=$clean_file
+  fi
+
+  if grep -Fq "\"$LEGACY_MENU_ENTRY_ID\":" "$source_file"; then
+    [[ -z $clean_file ]] || rm -f "$clean_file"
+    echo "A legacy Text Polish root entry exists outside the managed block; remove it before continuing." >&2
+    return 1
+  fi
+
+  mapfile -t lines <"$source_file"
   closing_index=-1
   for ((index = ${#lines[@]} - 1; index >= 0; index--)); do
     if [[ ${lines[index]} =~ ^[[:space:]]*\}[[:space:]]*$ ]]; then
@@ -83,6 +125,7 @@ menu_add() {
   done
 
   if ((closing_index < 0)); then
+    [[ -z $clean_file ]] || rm -f "$clean_file"
     echo "Could not find the closing object in $MENU_FILE." >&2
     return 1
   fi
@@ -95,14 +138,15 @@ menu_add() {
     printf '%s\n' "${lines[index]}"
   done >"$temp_file"
 
+  [[ -z $clean_file ]] || rm -f "$clean_file"
   chmod --reference="$MENU_FILE" "$temp_file"
   mv "$temp_file" "$MENU_FILE"
   refresh_menu
-  echo "Added Text Polish to the Omarchy menu."
+  echo "Added Text Polish under Apps in the Omarchy menu."
 }
 
 menu_remove() {
-  local temp_file line inside_block=false found=false
+  local temp_file
 
   if [[ ! -f $MENU_FILE ]] || ! grep -Fq "$MENU_BLOCK_BEGIN" "$MENU_FILE"; then
     echo "Text Polish is not managed in the Omarchy menu."
@@ -110,24 +154,8 @@ menu_remove() {
   fi
 
   temp_file=$(mktemp "$(dirname "$MENU_FILE")/.omarchy-menu.jsonc.XXXXXX")
-  while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line == "$MENU_BLOCK_BEGIN" ]]; then
-      inside_block=true
-      found=true
-      continue
-    fi
-    if [[ $line == "$MENU_BLOCK_END" ]]; then
-      inside_block=false
-      continue
-    fi
-    if [[ $inside_block == false ]]; then
-      printf '%s\n' "$line"
-    fi
-  done <"$MENU_FILE" >"$temp_file"
-
-  if [[ $found == false || $inside_block == true ]]; then
+  if ! menu_without_managed_block >"$temp_file"; then
     rm -f "$temp_file"
-    echo "The managed Text Polish menu block is incomplete; no changes were made." >&2
     return 1
   fi
 
@@ -139,8 +167,13 @@ menu_remove() {
 
 menu_status() {
   if [[ -f $MENU_FILE ]] && grep -Fq "\"$MENU_ENTRY_ID\":" "$MENU_FILE"; then
-    echo "Text Polish is registered in the Omarchy menu."
+    echo "Text Polish is registered under Apps in the Omarchy menu."
     return 0
+  fi
+
+  if [[ -f $MENU_FILE ]] && grep -Fq "\"$LEGACY_MENU_ENTRY_ID\":" "$MENU_FILE"; then
+    echo "Text Polish is still registered in the root menu; run 'text-polish menu add' to move it under Apps."
+    return 1
   fi
 
   echo "Text Polish is not registered in the Omarchy menu."
