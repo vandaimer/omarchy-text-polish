@@ -65,7 +65,6 @@ SCRIPT
 chmod +x "$fixture/bin/"*
 
 export PATH="$fixture/bin:$PATH"
-export MOCK_AGENT_BIN="$fixture/bin/mock-agent"
 export MOCK_ARGV_FILE="$fixture/state/argv"
 export MOCK_PROMPT_FILE="$fixture/state/prompt"
 export MOCK_COPY_FILE="$fixture/state/copied"
@@ -80,7 +79,20 @@ frame() {
 secret="private-text-$RANDOM-ação"
 run_copy_marker="unchanged-$RANDOM"
 printf '%s' "$run_copy_marker" >"$MOCK_COPY_FILE"
-for agent in codex claude opencode gemini copilot crush grok omp pi; do
+
+agents=(codex claude opencode gemini copilot crush grok omp pi)
+for agent in "${agents[@]}"; do
+  ln -s mock-agent "$fixture/bin/$agent"
+done
+
+[[ $(MOCK_AGENT=codex "$HELPER" --agent) == $'codex\tCodex' ]]
+
+mkdir "$fixture/legacy-bin"
+ln -s ../bin/omarchy-default-agent ../bin/mise "$fixture/legacy-bin/"
+[[ $(PATH="$fixture/legacy-bin" MOCK_AGENT=codex MOCK_AGENT_BIN="$fixture/bin/mock-agent" \
+  "$HELPER" --agent) == $'codex\tCodex' ]]
+
+for agent in "${agents[@]}"; do
   export MOCK_AGENT=$agent
   : >"$MOCK_ARGV_FILE"
   : >"$MOCK_PROMPT_FILE"

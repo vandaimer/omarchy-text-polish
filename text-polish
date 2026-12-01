@@ -397,11 +397,16 @@ default_agent() {
 agent_binary() {
   local agent=$1
   local binary
-  binary=$(mise which "$agent" 2>/dev/null || true)
-  if [[ -z $binary || ! -x $binary ]]; then
+
+  # Omarchy puts its account dispatchers and packaged CLIs on PATH.
+  if ! binary=$(type -P -- "$agent"); then
+    binary=$(mise which "$agent" 2>/dev/null || true)
+  fi
+  if [[ ! -f $binary || ! -x $binary ]]; then
     echo "$(agent_name "$agent") is not installed. Choose an installed agent as the Omarchy default." >&2
     return 3
   fi
+  [[ $binary == /* ]] || binary=$PWD/$binary
   printf '%s' "$binary"
 }
 
